@@ -899,13 +899,6 @@ vim.api.nvim_create_user_command('Open', function(opts)
 end, { nargs = '?', complete = 'file' })
 
 
--- Claude
-vim.api.nvim_create_user_command("Claude", function()
-  vim.cmd("terminal")
-  vim.cmd("TabooRename Claude")
-  vim.fn.chansend(vim.b.terminal_job_id, "claude\n")
-end, {})
-
 -- neo-tree debounces every filesystem navigate under one global key, and a finished show hops focus
 -- back to the window it started in, so a second show fired before the first lands gets dropped or
 -- steals focus later. Block until the current tab's tree has rendered and the debounce window passed.
@@ -917,6 +910,58 @@ local function wait_for_tree()
   end, 10)
   vim.wait(150)
 end
+
+-- opens a new tab running claude, named "Claude N" with the lowest N no open tab is using,
+-- placed right after the last Claude tab so they stay grouped
+local function open_claude_tab()
+  local used, last_claude = {}, nil
+  for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+    local n = vim.t[tab].claude_index
+    if n then
+      used[n] = true
+      last_claude = tab
+    end
+  end
+  local n = 0
+  while used[n] do n = n + 1 end
+
+  vim.cmd("silent! tabnew")
+  local tab = vim.api.nvim_get_current_tabpage()
+  if last_claude then
+    vim.cmd("silent! tabmove " .. vim.api.nvim_tabpage_get_number(last_claude))
+  end
+  vim.t[tab].claude_index = n
+  -- the TabNew autocmd may have put a tree in this tab; run the terminal in the main window
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+    if vim.bo[vim.api.nvim_win_get_buf(w)].filetype ~= "neo-tree" then
+      vim.api.nvim_set_current_win(w)
+      break
+    end
+  end
+  vim.cmd("silent! terminal")
+  vim.cmd("silent! TabooRename Claude " .. n)
+  vim.fn.chansend(vim.b.terminal_job_id, "claude\n")
+  return tab, vim.api.nvim_get_current_win()
+end
+
+-- :Claude opens another claude tab with a tree on its left
+vim.api.nvim_create_user_command("Claude", function()
+  local _, win = open_claude_tab()
+  if not vim.g.start_in_progress then
+    vim.schedule(function()
+      if not vim.api.nvim_win_is_valid(win) then return end
+      vim.api.nvim_set_current_win(win)
+      local has_tree = false
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "neo-tree" then has_tree = true end
+      end
+      if not has_tree then pcall(vim.cmd, "Tree") end
+      wait_for_tree()
+      vim.api.nvim_set_current_win(win)
+      vim.cmd("startinsert")
+    end)
+  end
+end, {})
 
 -- startup command: tabs end up as Claude | TR | Editor | lazygit, with Claude focused
 vim.api.nvim_create_user_command("Start", function()
@@ -931,12 +976,7 @@ vim.api.nvim_create_user_command("Start", function()
   vim.cmd("silent! TabooRename TR")
   local tr_tab = vim.api.nvim_get_current_tabpage()
 
-  vim.cmd("silent! tabnew")
-  vim.cmd("silent! terminal")
-  vim.cmd("silent! TabooRename Claude")
-  vim.fn.chansend(vim.b.terminal_job_id, "claude\n")
-  local claude_tab = vim.api.nvim_get_current_tabpage()
-  local claude_win = vim.api.nvim_get_current_win()
+  local claude_tab, claude_win = open_claude_tab()
 
   vim.cmd("silent! tabnew")
   vim.cmd("silent! terminal")
