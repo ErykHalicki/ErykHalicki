@@ -5,7 +5,7 @@
 #   term url          print the address to bookmark; add ?arg=ssh&arg=<host> for a tab that opens on <host>
 #   term sessions     list the shells kept for tabs, with a link that reopens each in a new tab
 #   term kill <id>    end one of them
-#   term prune        end every session detached for 24 hours or more
+#   term prune        end every session detached for 24 hours or more, and clear files left by sessions that died
 # ttyd only answers under a random secret path, so other web pages can't guess their way to a shell.
 set -e
 dir=$(dirname "$(readlink -f "$0")")
@@ -30,7 +30,7 @@ url)
   exit ;;
 sessions|kill|prune)
   exec python3 - "$url" "$@" <<'EOF'
-import json, os, signal, subprocess, sys, time
+import json, os, signal, socket, subprocess, sys, time
 url, cmd, *rest = sys.argv[1:]
 d = os.path.expanduser("~/.cache/term/sessions")
 def ago(t):
@@ -68,6 +68,21 @@ if cmd == "prune":
         print(f"ended {i}  detached {ago(m['detached'])}")
     if not stale:
         print("no sessions detached 24h+")
+    known = {i for i, _ in sessions}
+    for i in sorted({f.rsplit(".", 1)[0] for f in os.listdir(d) if f.endswith((".json", ".sock"))} - known) if os.path.isdir(d) else []:
+        sock = os.path.join(d, i + ".sock")
+        try:
+            with socket.socket(socket.AF_UNIX) as c:
+                c.connect(sock)
+            continue
+        except OSError:
+            pass
+        for ext in (".json", ".sock"):
+            try:
+                os.remove(os.path.join(d, i + ext))
+            except FileNotFoundError:
+                pass
+        print(f"cleared {i}  (session had died)")
     sys.exit()
 here = os.environ.get("TERMBRIDGE_TAB")
 known = {i for i, _ in sessions}
