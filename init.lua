@@ -89,7 +89,9 @@ local function go_to_dir(state)
 end
 
 require('neo-tree').setup({
-  close_if_last_window = true,
+  -- off: its version schedules a bare `q!` per WinClosed, so a noice float closing alongside `:x`
+  -- queued a second one that closed whatever tab you landed in (often TR). See the WinClosed below
+  close_if_last_window = false,
   -- ask in the command line (with Tab completion) instead of neo-tree's own popups
   use_popups_for_input = false,
   open_files_do_not_replace_types = { "terminal", "Trouble", "qf", "edgy", "notestree" },
@@ -204,6 +206,34 @@ vim.api.nvim_create_autocmd("TabNew", {
   callback = function()
     -- :Start opens its own trees one at a time (see wait_for_tree)
     if not vim.g.start_in_progress then vim.cmd("Neotree show") end
+  end,
+})
+
+-- close a tab once only sidebars (neo-tree, notes tree) are left in it, and only that tab
+local sidebar_fts = { ["neo-tree"] = true, notestree = true }
+local function is_float(w) return vim.api.nvim_win_get_config(w).relative ~= "" end
+vim.api.nvim_create_autocmd("WinClosed", {
+  callback = function(args)
+    local closing = tonumber(args.match)
+    if not closing or not vim.api.nvim_win_is_valid(closing) or is_float(closing) then return end
+    local tab = vim.api.nvim_win_get_tabpage(closing)
+    vim.schedule(function()
+      if vim.g.start_in_progress or not vim.api.nvim_tabpage_is_valid(tab) then return end
+      local any = false
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        if not is_float(w) then
+          if not sidebar_fts[vim.bo[vim.api.nvim_win_get_buf(w)].filetype] then return end
+          any = true
+        end
+      end
+      if not any then return end
+      if #vim.api.nvim_list_tabpages() > 1 then
+        vim.cmd.tabclose(vim.api.nvim_tabpage_get_number(tab))
+      else
+        local ok, err = pcall(vim.cmd, "qa")
+        if not ok then vim.notify(err, vim.log.levels.WARN) end
+      end
+    end)
   end,
 })
 
