@@ -8,7 +8,7 @@ vim.cmd [[
   Plug 'hrsh7th/cmp-nvim-lsp'
   Plug 'hrsh7th/cmp-cmdline'
   Plug 'neovim/nvim-lspconfig'
-  Plug 'nvim-treesitter/nvim-treesitter'
+  Plug 'nvim-treesitter/nvim-treesitter', { 'branch': 'main' }
   Plug 'nvimtools/none-ls.nvim'
   Plug 'nvim-lua/plenary.nvim'
   Plug 'scottmckendry/cyberdream.nvim'
@@ -354,48 +354,20 @@ vim.api.nvim_set_hl(0, "String", { fg = "#EFA110" })
 
 -- syntax highlighting
 
--- Compat shim: nvim-treesitter's `master` branch is frozen for Neovim <=0.11
--- and its query_predicates.lua (set-lang-from-info-string!, downcase!, etc.)
--- assumes match[id] is a single TSNode. Neovim 0.12 dropped the old `all=false`
--- opt that used to collapse captures for it, so match[id] is now always a
--- TSNode[] list, which crashes those handlers (e.g. on markdown code fences).
--- Unwrap list captures back to a single node before handlers run.
-do
-  local tsquery = vim.treesitter.query
-  local function unwrap_match(match)
-    return setmetatable({}, {
-      __index = function(_, id)
-        local v = match[id]
-        if type(v) == "table" then
-          return v[#v]
-        end
-        return v
-      end,
-    })
-  end
-
-  local add_predicate = tsquery.add_predicate
-  tsquery.add_predicate = function(name, handler, opts)
-    add_predicate(name, function(match, ...)
-      return handler(unwrap_match(match), ...)
-    end, opts)
-  end
-
-  local add_directive = tsquery.add_directive
-  tsquery.add_directive = function(name, handler, opts)
-    add_directive(name, function(match, ...)
-      return handler(unwrap_match(match), ...)
-    end, opts)
-  end
+-- nvim-treesitter builds parsers with the tree-sitter CLI, which `cargo install` puts here
+local cargo_bin = vim.fn.expand('~/.cargo/bin')
+if vim.fn.isdirectory(cargo_bin) == 1 and not vim.env.PATH:find(cargo_bin, 1, true) then
+  vim.env.PATH = cargo_bin .. ':' .. vim.env.PATH
 end
 
-require'nvim-treesitter.configs'.setup {
-  ensure_installed = { "cpp", "python", "markdown", "markdown_inline", "latex" },
-  highlight = {
-    enable = true,
-    additional_vim_regex_highlighting = false,
-  },
-}
+require('nvim-treesitter').install({ "cpp", "python", "rust", "markdown", "markdown_inline", "latex" })
+
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = { 'cpp', 'python', 'rust', 'markdown', 'tex' },
+  callback = function()
+    pcall(vim.treesitter.start)
+  end,
+})
 
 -- formatting
 
@@ -726,30 +698,50 @@ cmp.setup.filetype({ 'markdown', 'text', 'gitcommit' }, {
 })
 
 -- LSP setup
-local lspconfig = require('lspconfig')
+local function signature_on_attach(_, bufnr)
+  require('lsp_signature').on_attach({
+    bind = true,
+    floating_window = true,
+    hint_enable = false,
+  }, bufnr)
+end
 
--- Python LSP (pyright)
-lspconfig.pyright.setup({
+vim.lsp.config('*', {
+  capabilities = require('cmp_nvim_lsp').default_capabilities(),
+})
+
+vim.lsp.config('pyright', {
   settings = {
     python = {
       analysis = {
-        typeCheckingMode = "off",  -- or "off" to disable completely
+        typeCheckingMode = "off",
         diagnosticSeverityOverrides = {
           reportGeneralTypeIssues = "none",
         },
       },
     },
   },
-  on_attach = function(client, bufnr)
-    -- Signature help while typing
-    require('lsp_signature').on_attach({
-      bind = true,
-      floating_window = true,
-      hint_enable = false,
-    }, bufnr)
-  end,
-  capabilities = require('cmp_nvim_lsp').default_capabilities(),
+  on_attach = signature_on_attach,
 })
+
+vim.lsp.config('rust_analyzer', {
+  settings = {
+    ['rust-analyzer'] = {
+      check = { command = "clippy" },
+    },
+  },
+  on_attach = function(client, bufnr)
+    signature_on_attach(client, bufnr)
+    vim.api.nvim_create_autocmd("BufWritePre", {
+      buffer = bufnr,
+      callback = function()
+        vim.lsp.buf.format({ bufnr = bufnr, id = client.id, async = false })
+      end,
+    })
+  end,
+})
+
+vim.lsp.enable({ 'pyright', 'rust_analyzer' })
 
 vim.keymap.set('n', 'K', vim.lsp.buf.hover, {})
 vim.keymap.set('n', 'gd', vim.lsp.buf.definition, {})
