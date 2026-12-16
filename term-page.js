@@ -52,6 +52,59 @@
       return false;
     });
 
+    // Cmd+click opens the link under the pointer, as in iTerm2. xterm.js only opens a link it is still
+    // hovering at mouse-up, and with mouse reporting on (nvim's mouse=a) the press reaches the app, which
+    // redraws the line and drops the hover first. So find the URL here and keep the click from the app
+    const urlChars = /https?:\/\/[^\s"'<>`{}|\\^─-╿]+/g;
+    const trim = url => {
+      for (;;) {
+        const last = url.slice(-1);
+        const open = { ')': '(', ']': '[' }[last];
+        if (/[.,;:!?'"*]/.test(last) || (open && url.split(open).length <= url.split(last).length - 1)) url = url.slice(0, -1);
+        else return url;
+      }
+    };
+    const linkAt = ev => {
+      const screen = term.element.querySelector('.xterm-screen');
+      const r = screen.getBoundingClientRect();
+      const col = Math.floor((ev.clientX - r.left) / (r.width / term.cols));
+      const row = Math.floor((ev.clientY - r.top) / (r.height / term.rows));
+      if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
+      const buf = term.buffer.active;
+      const y = buf.viewportY + row;
+      const cell = buf.getNullCell();
+      const hit = buf.getLine(y)?.getCell(col, cell);
+      const osc8 = hit?.extended?.urlId && term._core?._oscLinkService?.getLinkData(hit.extended.urlId)?.uri;
+      if (osc8) return osc8;
+      let top = y;
+      while (top > 0 && buf.getLine(top)?.isWrapped) top--;
+      let text = '', at = -1;
+      for (let yy = top; ; yy++) {
+        const line = buf.getLine(yy);
+        if (!line || (yy > top && !line.isWrapped)) break;
+        for (let x = 0; x < term.cols; x++) {
+          const c = line.getCell(x, cell);
+          if (yy === y && x === col) at = Math.max(0, text.length - (c?.getWidth() === 0 ? 1 : 0));
+          if (c && c.getWidth() !== 0) text += c.getChars() || ' ';
+        }
+      }
+      for (const m of text.matchAll(urlChars)) {
+        const url = trim(m[0]);
+        if (at >= m.index && at < m.index + url.length) return url;
+      }
+      return null;
+    };
+    const swallow = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+    window.addEventListener('mousedown', ev => {
+      if (ev.button !== 0 || !ev.metaKey || !term.element.contains(ev.target)) return;
+      const url = linkAt(ev);
+      if (!url) return;
+      swallow(ev);
+      window.addEventListener('mouseup', swallow, { capture: true, once: true });
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      window.open(url, '_blank', 'noopener');
+    }, true);
+
     const flash = document.createElement('div');
     flash.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .15s;z-index:10';
     document.body.appendChild(flash);

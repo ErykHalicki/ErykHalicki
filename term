@@ -2,6 +2,7 @@
 # Browser terminal for this machine: ttyd on localhost with every session under termbridge.
 #   term              run it (the login service does this)
 #   term help         show this
+#   term page         rebuild the page after editing term-page.js or term-tab.js; open tabs pick it up on reload
 #   term url          print the address to bookmark; add ?arg=ssh&arg=<host> for a tab that opens on <host>
 #   term sessions     list the shells kept for tabs, with a link that reopens each in a new tab
 #   term kill <id>    end one of them
@@ -25,6 +26,7 @@ help|-h|--help)
   sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//'
   exit ;;
 '') ;;
+page) only_page=1 ;;
 url)
   echo "$url"
   exit ;;
@@ -152,6 +154,7 @@ with open(page + ".tmp", "w") as f:
     f.write(html)
 os.replace(page + ".tmp", page)
 EOF
+[ -n "$only_page" ] && exit
 
 cd "$HOME"
 exec ttyd -i "$lo" -p "$port" -b "/$secret" -W -a -O -I "$page" \
