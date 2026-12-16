@@ -11,8 +11,8 @@ alias school='cd "$(_first_dir ~/School ~/Documents/School)"'
 alias thesis='cd "$(_first_dir ~/School/thesis ~/Documents/School/UBC/year4/thesis)"'
 alias honours=thesis
 alias capstone='cd "$(_first_dir ~/School/capstone ~/Documents/School/UBC/year4/capstone)"'
-alias proj="cd ~/Documents/projects"
-alias projects="cd ~/Documents/projects"
+alias proj='cd "$(_first_dir ~/projects ~/Documents/projects)"'
+alias projects=proj
 
 # --- ssh (define `pc` / `zima` Host blocks in ~/.ssh/config; see setup.md) ---
 alias pc='ssh pc'
